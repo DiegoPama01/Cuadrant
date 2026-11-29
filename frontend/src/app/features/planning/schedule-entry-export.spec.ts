@@ -3,6 +3,11 @@ import { buildScheduleEntriesCsv } from './schedule-entry-export';
 import { ScheduleEntry } from './schedule-entry.model';
 
 describe('buildScheduleEntriesCsv', () => {
+  it('includes absences without inventing working hours', () => {
+    expect(buildScheduleEntriesCsv([], new Map([['employee-1', 'Ada']]), new Map(), [
+      { employee: 'employee-1', date: '2026-10-12', type: 'Vacation', notes: 'Family, trip' },
+    ])).toBe('Employee,Date,Start,End,Job role,Notes\r\nAda,2026-10-12,,,Vacation,"Family, trip"');
+  });
   it('exports weekly entries by employee, date and original local times', () => {
     const entries: ScheduleEntry[] = [
       {

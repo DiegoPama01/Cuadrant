@@ -16,31 +16,46 @@
     </div>
     <div class="flex flex-wrap items-center justify-end gap-2">
       <input hlmInput class="min-w-48 flex-1 sm:max-w-64" type="search" placeholder="Search employees…" aria-label="Search employees" [value]="employeeSearch()" (input)="updateEmployeeSearch($event)" />
-      <button hlmBtn variant="outline" [disabled]="entries().length === 0" (click)="exportCsv()"><ng-icon name="lucideDownload" />Export CSV</button>
+      <button hlmBtn variant="outline" [disabled]="entries().length === 0 && (absenceChanges() ?? absencesResource.value() ?? []).length === 0" (click)="exportCsv()"><ng-icon name="lucideDownload" />Export CSV</button>
       <button hlmBtn variant="outline" size="icon" aria-label="Refresh schedule" (click)="reload()"><ng-icon name="lucideRefreshCw" /></button>
     </div>
   </div>
 
-  @if (!activeInstallationId() || catalogResource.isLoading() || entriesResource.isLoading()) {
-    <hlm-card><div hlmCardContent class="p-10 text-center">Loading schedule…</div></hlm-card>
-  } @else if (catalogResource.error() || entriesResource.error()) {
-    <hlm-card><div hlmCardContent class="flex flex-col items-center gap-3 p-10"><p>Could not load the schedule.</p><button hlmBtn variant="outline" (click)="reload()">Retry</button></div></hlm-card>
+  @if (!activeInstallationId()) {
+    <hlm-card>
+      <div hlmCardContent class="flex min-h-48 items-center justify-center p-10 text-center">
+        <p class="text-muted-foreground">Select an installation to view its schedule.</p>
+      </div>
+    </hlm-card>
+  } @else if (catalogResource.isLoading() || entriesResource.isLoading() || absencesResource.isLoading()) {
+    <hlm-card>
+      <div hlmCardContent class="flex min-h-48 items-center justify-center p-10 text-center" role="status" aria-live="polite">
+        Loading schedule…
+      </div>
+    </hlm-card>
+  } @else if (catalogResource.error() || entriesResource.error() || absencesResource.error()) {
+    <hlm-card>
+      <div hlmCardContent class="flex min-h-48 flex-col items-center justify-center gap-3 p-10 text-center" role="alert">
+        <p>Could not load the schedule.</p>
+        <button hlmBtn type="button" variant="outline" (click)="reload()">Retry</button>
+      </div>
+    </hlm-card>
   } @else {
     <div hlmTableContainer class="rounded-xl border bg-card">
       <table hlmTable class="w-full min-w-[68rem] table-fixed">
         <caption class="sr-only">Weekly schedule by employee and day</caption>
         <thead hlmTableHeader>
           <tr hlmTableRow>
-            <th hlmTableHead class="sticky left-0 z-10 w-52 min-w-52 bg-card">Employee</th>
+            <th hlmTableHead scope="col" class="sticky left-0 z-10 w-52 min-w-52 bg-card">Employee</th>
             @for (day of days(); track day.date) {
-              <th hlmTableHead class="min-w-36 px-2 text-center"><strong>{{ day.weekday }}</strong><span class="text-muted-foreground block text-xs font-normal">{{ day.displayDate }}</span></th>
+              <th hlmTableHead scope="col" class="min-w-36 px-2 text-center"><strong>{{ day.weekday }}</strong><span class="text-muted-foreground block text-xs font-normal">{{ day.displayDate }}</span></th>
             }
           </tr>
         </thead>
         <tbody hlmTableBody cdkDropList [cdkDropListData]="employees()" [cdkDropListConnectedTo]="dropListIds()" [cdkDropListSortingDisabled]="true">
           @for (employee of employees(); track employee.id) {
             <tr hlmTableRow>
-              <th hlmTableCell class="sticky left-0 z-10 w-52 min-w-52 bg-card p-2 text-left align-top">
+              <th hlmTableCell scope="row" class="sticky left-0 z-10 w-52 min-w-52 bg-card p-2 text-left align-top">
                 <div
                   cdkDrag
                   [cdkDragData]="employee"
@@ -61,7 +76,7 @@
                     [cdkDropListConnectedTo]="dropListIds()"
                     [cdkDropListSortingDisabled]="true"
                     class="group flex min-h-[68px] flex-col gap-1 rounded-md p-1"
-                    [class.justify-center]="entriesFor(employee.id, day.date).length === 0"
+                    [class.justify-center]="entriesFor(employee.id, day.date).length === 0 && absencesFor(employee.id, day.date).length === 0"
                     [attr.aria-label]="'Schedule entries for ' + employee.first_name + ' ' + employee.last_name + ' on ' + day.date"
                     [cdkDropListData]="cell(employee.id, day.date)"
                     (cdkDropListDropped)="handleDrop($event)"
@@ -74,10 +89,20 @@
                         [timeRange]="timeRange(entry)"
                         [disabled]="isEntryMoving(entry.id)"
                         (edit)="openEdit($event)"
+                        (move)="openMove($event)"
                       />
                     }
-                    @if (entriesFor(employee.id, day.date).length === 0) {
-                      <button hlmBtn type="button" variant="ghost" size="icon" class="self-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" [attr.aria-label]="'Add schedule entry for ' + employee.first_name + ' ' + employee.last_name + ' on ' + day.date" (click)="openCreate(employee.id, day.date)">
+                    @for (absence of absencesFor(employee.id, day.date); track absence.id) {
+                      <button hlmBtn variant="outline" type="button" class="border-current/30 bg-muted/50 hover:border-current/50 hover:bg-muted flex min-h-[68px] w-full min-w-0 flex-col items-start justify-start gap-0.5 rounded-md px-2 py-1 text-left text-sm text-foreground" (click)="openAbsence(absence, day.date)" [attr.aria-label]="'Edit ' + absenceName(absence.absence_type) + ' for ' + employee.first_name + ' on ' + day.date">
+                        <span class="flex w-full min-w-0 items-center gap-1.5">
+                          <ng-icon name="lucideCalendarOff" class="size-3.5 shrink-0" aria-hidden="true" />
+                          <span class="truncate font-semibold">{{ absenceName(absence.absence_type) }}</span>
+                        </span>
+                        <span class="block w-full truncate text-xs text-muted-foreground">{{ absence.notes || 'All day' }}</span>
+                      </button>
+                    }
+                    @if (entriesFor(employee.id, day.date).length === 0 && absencesFor(employee.id, day.date).length === 0) {
+                      <button hlmBtn type="button" variant="ghost" size="icon" class="self-center opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100" [attr.aria-label]="'Add schedule entry for ' + employee.first_name + ' ' + employee.last_name + ' on ' + day.date" (click)="openCreate(employee.id, day.date)">
                         <ng-icon name="lucidePlus" />
                       </button>
                     }
@@ -86,7 +111,15 @@
               }
             </tr>
           } @empty {
-            <tr hlmTableRow><td hlmTableCell colspan="8" class="p-10 text-center text-muted-foreground">No active employees match this search.</td></tr>
+            <tr hlmTableRow>
+              <td hlmTableCell colspan="8" class="p-10 text-center text-muted-foreground" role="status" aria-live="polite">
+                @if (employeeSearch().trim()) {
+                  No active employees match “{{ employeeSearch().trim() }}”. Try another search.
+                } @else {
+                  No active employees are available for this installation.
+                }
+              </td>
+            </tr>
           }
         </tbody>
       </table>

@@ -1,9 +1,15 @@
 <hlm-dialog-header class="mb-6">
-  <h2 hlmDialogTitle>{{ context.date }}</h2>
-  <p hlmDialogDescription>{{ selectedEmployee()?.first_name }} {{ selectedEmployee()?.last_name }}</p>
+  <h2 hlmDialogTitle>{{ mode() === 'absence' ? (absence ? 'Edit day off' : 'Add day off') : (entry ? 'Edit schedule entry' : 'Add schedule entry') }}</h2>
+  <p hlmDialogDescription>{{ context.date }}<span aria-hidden="true"> · </span>{{ selectedEmployee()?.first_name }} {{ selectedEmployee()?.last_name }}</p>
 </hlm-dialog-header>
 
-<form class="grid gap-4" [formGroup]="form" (ngSubmit)="save()">
+<hlm-tabs [tab]="mode()" (tabActivated)="setMode($event)" class="min-h-0 w-full flex-1">
+  <hlm-tabs-list class="grid w-full grid-cols-2" aria-label="Schedule entry type">
+    <button type="button" hlmTabsTrigger="work" [disabled]="!!absence">Work</button>
+    <button type="button" hlmTabsTrigger="absence" [disabled]="!!entry">Day off</button>
+  </hlm-tabs-list>
+<form [hlmTabsContent]="mode()" class="flex min-h-0 min-w-0 flex-1 flex-col pt-5" [formGroup]="form" (ngSubmit)="save()">
+  <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto pb-5">
   <hlm-field>
     <label hlmFieldLabel for="entry-employee">Assigned to</label>
     <hlm-combobox class="w-full" [value]="selectedEmployee() ?? null" [itemToString]="employeeToString" (valueChange)="selectEmployee($event)">
@@ -19,6 +25,7 @@
     </hlm-combobox>
   </hlm-field>
 
+  @if (mode() === 'work') {
   <hlm-field>
     <label hlmFieldLabel for="entry-role">Job role</label>
     <hlm-combobox class="w-full" [value]="selectedJobRole()" [itemToString]="jobRoleToString" [disabled]="allowedJobRoles().length === 0" (valueChange)="selectJobRole($event)">
@@ -39,32 +46,55 @@
 
   <hlm-field>
     <label hlmFieldLabel for="entry-work-area">Work area</label>
-    <select id="entry-work-area" hlmInput formControlName="workArea">
-      <option value="">No work area</option>
-      @for (workArea of workAreas; track workArea.id) {
-        <option [value]="workArea.id">{{ workArea.name }}</option>
-      }
-    </select>
+    <hlm-select [value]="form.controls.workArea.value" [itemToString]="workAreaIdToLabel" (valueChange)="form.controls.workArea.setValue($event ?? '')">
+      <hlm-select-trigger id="entry-work-area" class="w-full">
+        <hlm-select-value placeholder="Choose a work area" />
+      </hlm-select-trigger>
+      <hlm-select-content *hlmSelectPortal>
+        <hlm-select-group>
+          <hlm-select-item value="">No work area</hlm-select-item>
+          @for (workArea of workAreas; track workArea.id) {
+            <hlm-select-item [value]="workArea.id">{{ workArea.name }}</hlm-select-item>
+          }
+        </hlm-select-group>
+      </hlm-select-content>
+    </hlm-select>
   </hlm-field>
 
-  <div class="grid gap-4 sm:grid-cols-2">
+  <div class="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
     <hlm-field>
       <label hlmFieldLabel for="entry-start">Start time</label>
-      <div class="relative">
-        <input id="entry-start" hlmInput type="time" formControlName="startsAt" aria-haspopup="listbox" [attr.aria-expanded]="timeSuggestionTarget() === 'startsAt'" (focus)="showTimeSuggestions('startsAt')" (click)="showTimeSuggestions('startsAt')" (keydown.escape)="hideTimeSuggestions()" />
+      <div class="relative min-w-0">
+        <input id="entry-start" hlmInput class="min-w-0 w-full" type="time" formControlName="startsAt" aria-haspopup="listbox" [attr.aria-expanded]="timeSuggestionTarget() === 'startsAt'" (focus)="showTimeSuggestions('startsAt')" (click)="showTimeSuggestions('startsAt')" (keydown.escape)="hideTimeSuggestions()" />
         <ng-container [ngTemplateOutlet]="timeSuggestionsList" [ngTemplateOutletContext]="{ $implicit: 'startsAt' }" />
       </div>
     </hlm-field>
     <hlm-field>
       <label hlmFieldLabel for="entry-end">End time</label>
-      <div class="relative">
-        <input id="entry-end" hlmInput type="time" formControlName="endsAt" aria-haspopup="listbox" [attr.aria-expanded]="timeSuggestionTarget() === 'endsAt'" (focus)="showTimeSuggestions('endsAt')" (click)="showTimeSuggestions('endsAt')" (keydown.escape)="hideTimeSuggestions()" />
+      <div class="relative min-w-0">
+        <input id="entry-end" hlmInput class="min-w-0 w-full" type="time" formControlName="endsAt" aria-haspopup="listbox" [attr.aria-expanded]="timeSuggestionTarget() === 'endsAt'" (focus)="showTimeSuggestions('endsAt')" (click)="showTimeSuggestions('endsAt')" (keydown.escape)="hideTimeSuggestions()" />
         <ng-container [ngTemplateOutlet]="timeSuggestionsList" [ngTemplateOutletContext]="{ $implicit: 'endsAt' }" />
       </div>
       <p class="text-muted-foreground text-xs">An end time at or before the start continues into the next day.</p>
     </hlm-field>
   </div>
 
+  }
+  @if (mode() === 'absence') {
+    <hlm-field>
+      <label hlmFieldLabel for="absence-type">Type</label>
+      <hlm-select [value]="form.controls.absenceType.value" [itemToString]="absenceTypeLabel" (valueChange)="form.controls.absenceType.setValue($event ?? '')">
+        <hlm-select-trigger id="absence-type" class="w-full"><hlm-select-value placeholder="Choose an absence type" /></hlm-select-trigger>
+        <hlm-select-content *hlmSelectPortal>
+          <hlm-select-group>
+            @for (type of context.absenceTypes; track type.code) {
+              <hlm-select-item [value]="type.code">{{ type.name }}</hlm-select-item>
+            }
+          </hlm-select-group>
+        </hlm-select-content>
+      </hlm-select>
+    </hlm-field>
+  }
   <hlm-field>
     <label hlmFieldLabel for="entry-notes">Notes</label>
     <textarea id="entry-notes" hlmTextarea rows="3" formControlName="notes"></textarea>
@@ -73,19 +103,21 @@
   @if (errorMessage.value; as error) {
     <p class="text-destructive text-sm" role="alert" aria-live="assertive">{{ error }}</p>
   }
-
-  <hlm-dialog-footer>
-    @if (entry) {
-      <button hlmBtn type="button" variant="destructive" class="sm:mr-auto" [disabled]="saving.value || deleting.value" (click)="delete()">
+  </div>
+ 
+  <hlm-dialog-footer class="shrink-0 flex-col-reverse gap-2 sm:flex-row sm:gap-0">
+    @if (entry || absence) {
+      <button hlmBtn type="button" variant="destructive" class="w-full sm:mr-auto sm:w-auto" [disabled]="saving.value || deleting.value" (click)="delete()">
         {{ deleting.value ? 'Deleting…' : 'Delete' }}
       </button>
     }
-    <button hlmBtn type="button" variant="outline" hlmDialogClose [disabled]="saving.value || deleting.value">Cancel</button>
-    <button hlmBtn type="submit" [disabled]="saving.value || deleting.value || form.invalid">
+    <button hlmBtn type="button" variant="outline" class="w-full sm:w-auto" hlmDialogClose [disabled]="saving.value || deleting.value">Cancel</button>
+    <button hlmBtn type="submit" class="w-full sm:w-auto" [disabled]="saving.value || deleting.value || (mode() === 'work' && form.invalid) || (mode() === 'absence' && !form.controls.absenceType.value)">
       {{ saving.value ? 'Saving…' : 'Save' }}
     </button>
   </hlm-dialog-footer>
 </form>
+</hlm-tabs>
 
 <ng-template #timeSuggestionsList let-control>
   @if (timeSuggestionTarget() === control && timeSuggestions.length) {
