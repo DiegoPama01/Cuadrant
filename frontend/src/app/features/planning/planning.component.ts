@@ -1,7 +1,8 @@
 import { DOCUMENT } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { CdkDrag, CdkDragDrop, CdkDropList } from '@angular/cdk/drag-drop';
-import { firstValueFrom, forkJoin } from 'rxjs';
+import { firstValueFrom, forkJoin, interval, map } from 'rxjs';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideCalendarOff, lucideChevronLeft, lucideChevronRight, lucideDownload, lucidePlus, lucideRefreshCw } from '@ng-icons/lucide';
 import { HlmBadgeImports } from '@spartan-ng/helm/badge';
@@ -14,12 +15,15 @@ import { HlmInputImports } from '@spartan-ng/helm/input';
 import { HlmTableImports } from '@spartan-ng/helm/table';
 import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 import { AuthService } from '../../core/auth/auth.service';
+import { InstallationsService } from '../../core/company/installations.service';
+import { CompanyService } from '../../core/company/company.service';
 import { Employee } from '../employees/employees.model';
 import { EmployeesService } from '../employees/employees.service';
 import { JobRolesService } from '../job-roles/job-roles.service';
 import { WorkArea } from '../zones/zones.model';
 import { WorkAreasService } from '../zones/zones.service';
-import { localDate, localScheduleDatetimes, timeFromDateTime } from './schedule-entry-time';
+import { localDate, localScheduleDatetimes, timeInZone, zonedDateTime } from './schedule-entry-time';
+import { DayTimelineChange, DayTimelineComponent } from './day-timeline.component';
 import {
   MoveScheduleEntryDialogComponent,
   MoveScheduleEntryDialogContext,
@@ -61,6 +65,7 @@ type PlanningDragData = Employee | ScheduleEntry;
     CdkDrag,
     CdkDropList,
     ShiftEntryComponent,
+    DayTimelineComponent,
   ],
   providers: [
     provideIcons({ lucideCalendarOff, lucideChevronLeft, lucideChevronRight, lucideDownload, lucidePlus, lucideRefreshCw }),
@@ -70,6 +75,8 @@ type PlanningDragData = Employee | ScheduleEntry;
 })
 export class PlanningComponent {
   private readonly authService = inject(AuthService);
+  private readonly installationsService = inject(InstallationsService);
+  private readonly companyService = inject(CompanyService);
   private readonly employeesService = inject(EmployeesService);
   private readonly jobRolesService = inject(JobRolesService);
   private readonly workAreasService = inject(WorkAreasService);
@@ -81,6 +88,7 @@ export class PlanningComponent {
   private readonly document = inject(DOCUMENT);
 
   protected readonly selectedDate = signal(localDate(new Date()));
+  protected readonly view = signal<'day' | 'week'>('week');
   protected readonly activeInstallationId = this.authService.activeInstallationId;
   protected readonly employeeSearch = signal('');
   private readonly localChanges = signal<ScheduleEntry[] | null>(null);
@@ -107,6 +115,8 @@ export class PlanningComponent {
           workAreas: this.workAreasService.list(),
           shiftTemplates: this.shiftTemplatesService.list(),
           absenceTypes: this.absencesService.types(),
+          installation: this.installationsService.get(params.installationId),
+          company: this.companyService.get(this.companyService.getRequiredCompanyId()),
         }),
       );
     },
@@ -134,6 +144,7 @@ export class PlanningComponent {
   });
 
   protected readonly weekStart = computed(() => this.startOfWeek(new Date(`${this.selectedDate()}T12:00:00`)));
+  protected readonly selectedDay = computed(() => new Date(`${this.selectedDate()}T12:00:00`));
   protected readonly weekStartIso = computed(() => localDate(this.weekStart()));
   protected readonly weekRangeLabel = computed(() => {
     const start = this.weekStart();
@@ -153,6 +164,14 @@ export class PlanningComponent {
     }),
   );
   protected readonly catalog = computed(() => this.catalogResource.value());
+  protected readonly timeZone = computed(() => this.catalog()?.installation.timezone || this.catalog()?.company.timezone || 'UTC');
+  private readonly now = toSignal(interval(60_000).pipe(map(() => new Date())), { initialValue: new Date() });
+  protected readonly today = computed(() =>
+    new Intl.DateTimeFormat('sv-SE', { timeZone: this.timeZone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(this.now()),
+  );
+  protected readonly absenceNames = computed(() => new Map((this.catalog()?.absenceTypes ?? []).map((type) => [type.code, type.name])));
+  protected readonly allEntries = computed(() => this.localChanges() ?? this.entriesResource.value() ?? []);
+  protected readonly allAbsences = computed(() => this.absenceChanges() ?? this.absencesResource.value() ?? []);
   protected readonly employees = computed(() => {
     const search = this.employeeSearch().trim().toLocaleLowerCase();
     return (this.catalog()?.employees ?? []).filter(
@@ -196,17 +215,56 @@ export class PlanningComponent {
   );
 
   protected previousWeek(): void {
-    this.moveWeek(-7);
+    this.movePeriod(-1);
   }
 
   protected nextWeek(): void {
-    this.moveWeek(7);
+    this.movePeriod(1);
+  }
+
+  protected setView(value: unknown): void {
+    if (value === 'day' || value === 'week') this.view.set(value);
+  }
+
+  protected createDayShift(change: DayTimelineChange): void {
+    this.openDialog(change.employeeId, this.selectedDate(), undefined, undefined, {
+      startsAt: change.startsAt.slice(11, 16),
+      endsAt: change.endsAt.slice(11, 16),
+    });
+  }
+
+  protected async changeDayShift(change: DayTimelineChange & { entry: ScheduleEntry }): Promise<void> {
+    const entry = change.entry;
+    if (this.movingEntryIds().has(entry.id)) return;
+    this.movingEntryIds.update((ids) => new Set([...ids, entry.id]));
+    try {
+      const saved = await firstValueFrom(this.scheduleEntriesService.update(entry.id, {
+        employee: change.employeeId,
+        date: change.startsAt.slice(0, 10),
+        starts_at: zonedDateTime(change.startsAt, this.timeZone()),
+        ends_at: zonedDateTime(change.endsAt, this.timeZone()),
+        job_role: entry.job_role,
+        work_area: entry.work_area ?? null,
+        notes: entry.notes ?? '',
+      }));
+      this.upsertEntry(saved);
+    } catch (error: unknown) {
+      this.alerts.error('Could not change schedule entry', { description: error instanceof Error ? error.message : apiErrorMessage(error) });
+    } finally {
+      this.movingEntryIds.update((ids) => {
+        const next = new Set(ids);
+        next.delete(entry.id);
+        return next;
+      });
+    }
   }
 
   protected updateDate(date: Date | null | undefined): void {
     if (date) {
-      this.localChanges.set(null);
-      this.absenceChanges.set(null);
+      if (localDate(this.startOfWeek(date)) !== this.weekStartIso()) {
+        this.localChanges.set(null);
+        this.absenceChanges.set(null);
+      }
       this.selectedDate.set(localDate(date));
     }
   }
@@ -302,7 +360,7 @@ export class PlanningComponent {
   }
 
   protected timeRange(entry: ScheduleEntry): string {
-    return `${timeFromDateTime(entry.starts_at)}–${timeFromDateTime(entry.ends_at)}`;
+    return `${timeInZone(entry.starts_at, this.timeZone())}–${timeInZone(entry.ends_at, this.timeZone())}`;
   }
 
   protected updateEmployeeSearch(event: Event): void {
@@ -325,7 +383,7 @@ export class PlanningComponent {
     URL.revokeObjectURL(url);
   }
 
-  private openDialog(employeeId: string, date: string, entry?: ScheduleEntry, absence?: EmployeeAbsence): void {
+  private openDialog(employeeId: string, date: string, entry?: ScheduleEntry, absence?: EmployeeAbsence, initialTimes?: { startsAt: string; endsAt: string }): void {
     const catalog = this.catalog();
     if (!catalog) return;
     this.dialog.open(ScheduleEntryDialogComponent, {
@@ -335,6 +393,8 @@ export class PlanningComponent {
         absence,
         employeeId,
         date: date.slice(0, 10),
+        timeZone: this.timeZone(),
+        initialTimes,
         employees: catalog.employees,
         jobRoles: catalog.jobRoles,
         workAreas: catalog.workAreas,
@@ -381,8 +441,8 @@ export class PlanningComponent {
 
     const datetimes = localScheduleDatetimes(
       destination.date,
-      timeFromDateTime(entry.starts_at),
-      timeFromDateTime(entry.ends_at),
+      timeInZone(entry.starts_at, this.timeZone()),
+      timeInZone(entry.ends_at, this.timeZone()),
     );
     this.movingEntryIds.update((ids) => new Set([...ids, entry.id]));
     try {
@@ -390,8 +450,8 @@ export class PlanningComponent {
         this.scheduleEntriesService.update(entry.id, {
           employee: destination.employeeId,
           date: destination.date,
-          starts_at: datetimes.startsAt,
-          ends_at: datetimes.endsAt,
+          starts_at: zonedDateTime(datetimes.startsAt, this.timeZone()),
+          ends_at: zonedDateTime(datetimes.endsAt, this.timeZone()),
           job_role: entry.job_role,
           work_area: entry.work_area ?? null,
           notes: entry.notes ?? '',
@@ -411,12 +471,15 @@ export class PlanningComponent {
     }
   }
 
-  private moveWeek(days: number): void {
-    const date = new Date(this.weekStart());
-    date.setDate(date.getDate() + days);
+  private movePeriod(direction: number): void {
+    const date = new Date(`${this.selectedDate()}T12:00:00`);
+    date.setDate(date.getDate() + direction * (this.view() === 'day' ? 1 : 7));
+    const weekChanged = localDate(this.startOfWeek(date)) !== this.weekStartIso();
     this.selectedDate.set(localDate(date));
-    this.localChanges.set(null);
-    this.absenceChanges.set(null);
+    if (weekChanged) {
+      this.localChanges.set(null);
+      this.absenceChanges.set(null);
+    }
   }
 
   private cellKey(employee: string, date: string): string {

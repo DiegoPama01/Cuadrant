@@ -14,7 +14,7 @@ import { firstValueFrom } from 'rxjs';
 import { Employee } from '../employees/employees.model';
 import { JobRole } from '../job-roles/job-roles.model';
 import { WorkArea } from '../zones/zones.model';
-import { localScheduleDatetimes, timeFromDateTime } from './schedule-entry-time';
+import { localScheduleDatetimes, timeInZone, zonedDateTime } from './schedule-entry-time';
 import { ScheduleEntriesService } from './schedule-entries.service';
 import { ScheduleEntry, ScheduleEntryUpsertPayload, ShiftTemplate } from './schedule-entry.model';
 import { AbsencesService, AbsenceType, EmployeeAbsence } from './absences.service';
@@ -27,6 +27,8 @@ export interface ScheduleEntryDialogContext {
   onAbsenceDeleted: (id: string) => void;
   employeeId: string;
   date: string;
+  timeZone: string;
+  initialTimes?: { startsAt: string; endsAt: string };
   employees: Employee[];
   jobRoles: JobRole[];
   workAreas: WorkArea[];
@@ -81,11 +83,11 @@ export class ScheduleEntryDialogComponent {
       validators: Validators.required,
     }),
     workArea: new FormControl(this.entry?.work_area ?? '', { nonNullable: true }),
-    startsAt: new FormControl(this.entry ? timeFromDateTime(this.entry.starts_at) : '09:00', {
+    startsAt: new FormControl(this.entry ? timeInZone(this.entry.starts_at, this.context.timeZone) : this.context.initialTimes?.startsAt ?? '09:00', {
       nonNullable: true,
       validators: Validators.required,
     }),
-    endsAt: new FormControl(this.entry ? timeFromDateTime(this.entry.ends_at) : '17:00', {
+    endsAt: new FormControl(this.entry ? timeInZone(this.entry.ends_at, this.context.timeZone) : this.context.initialTimes?.endsAt ?? '17:00', {
       nonNullable: true,
       validators: Validators.required,
     }),
@@ -174,11 +176,21 @@ export class ScheduleEntryDialogComponent {
     this.saving.setValue(true);
     const value = this.form.getRawValue();
     const datetimes = localScheduleDatetimes(this.context.date, value.startsAt, value.endsAt);
+    let startsAt: string;
+    let endsAt: string;
+    try {
+      startsAt = zonedDateTime(datetimes.startsAt, this.context.timeZone);
+      endsAt = zonedDateTime(datetimes.endsAt, this.context.timeZone);
+    } catch (error) {
+      this.errorMessage.setValue(error instanceof Error ? error.message : 'Invalid date or time.');
+      this.saving.setValue(false);
+      return;
+    }
     const payload: ScheduleEntryUpsertPayload = {
       employee: value.employee,
       date: this.context.date,
-      starts_at: datetimes.startsAt,
-      ends_at: datetimes.endsAt,
+      starts_at: startsAt,
+      ends_at: endsAt,
       job_role: value.jobRole,
       notes: value.notes.trim(),
       work_area: value.workArea || null,

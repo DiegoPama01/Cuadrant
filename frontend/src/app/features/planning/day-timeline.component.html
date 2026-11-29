@@ -1,0 +1,95 @@
+<div class="timeline-scroll" tabindex="0" role="region" aria-label="Daily schedule">
+  <div class="timeline">
+    <div class="timeline-row timeline-header">
+      <div class="employee">
+        <span class="font-semibold">Employee</span>
+        <span class="summary">{{ scheduledCount() }} scheduled</span>
+      </div>
+      <div class="hours">
+        @for (hour of hours; track hour) {
+          <span>{{ hour }}</span>
+        }
+      </div>
+    </div>
+
+    @for (row of rows(); track row.employee.id) {
+      <div class="timeline-row">
+        <div class="employee">
+          <span class="employee-dot" [style.background-color]="row.employee.color" aria-hidden="true"></span>
+          <div>
+            <div class="font-medium">{{ row.name }}</div>
+            <div class="summary">{{ row.summary }}</div>
+          </div>
+          @if (row.firstAvailableMinute !== null) {
+            <button type="button" class="add" [attr.aria-label]="'Add shift for ' + row.name" (click)="addShift(row)">+</button>
+          }
+        </div>
+
+        <div
+          #lane
+          class="lane"
+          [class.lane-available]="row.firstAvailableMinute !== null"
+          (pointerdown)="startDrag($event, lane, row)"
+          (pointermove)="moveDrag($event)"
+          (pointerup)="finishDrag($event)"
+          (pointercancel)="cancelDrag($event)"
+          (lostpointercapture)="cancelDrag($event)"
+        >
+          @if (row.absences.length) {
+            <div class="absences">
+              @for (absence of row.absences; track absence.id) {
+                <button type="button" (click)="editAbsence.emit(absence)">
+                  Day off · {{ absenceNames().get(absence.absence_type) ?? absence.absence_type }}
+                </button>
+              }
+            </div>
+          }
+
+          @for (shift of row.shifts; track shift.entry.id) {
+            <button
+              type="button"
+              class="shift"
+              [class.original]="drag()?.shift === shift && draft()"
+              [style.--shift-color]="shift.color"
+              [style.left.%]="position(shift.start)"
+              [style.width.%]="position(shift.end) - position(shift.start)"
+              [attr.aria-label]="'Edit ' + shift.name + ', ' + row.name + ', ' + shift.label"
+              [title]="shift.name + ' · ' + shift.label"
+              (pointerdown)="startDrag($event, lane, row, shift)"
+              (click)="openShift($event, shift.entry)"
+            >
+              @if (shift.start >= 0) {
+                <span class="edge start-edge" data-edge="start" aria-hidden="true"></span>
+              }
+              <span class="shift-name">{{ shift.name }}</span>
+              <span class="shift-time">{{ shift.label }}</span>
+              @if (shift.end <= 1440) {
+                <span class="edge end-edge" data-edge="end" aria-hidden="true"></span>
+              }
+            </button>
+          }
+
+          @if (nowPosition() !== null) {
+            <span class="now-line" [style.left.%]="nowPosition()" aria-hidden="true"></span>
+          }
+          @if (drag()?.row === row && draft(); as range) {
+            <div
+              class="draft"
+              [class.invalid]="!validDraft()"
+              [style.left.%]="position(range.start)"
+              [style.width.%]="position(range.end) - position(range.start)"
+              aria-hidden="true"
+            >
+              <span>{{ rangeLabel(range) }}</span>
+            </div>
+          }
+        </div>
+      </div>
+    } @empty {
+      <p class="empty">No employees to display.</p>
+    }
+  </div>
+</div>
+@if (rows().length) {
+  <p class="hint">Drag a shift to move it, drag its edges to adjust the time, or drag on an empty part of a row to create one.</p>
+}
