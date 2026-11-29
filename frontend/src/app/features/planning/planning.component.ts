@@ -1,9 +1,9 @@
 import { DOCUMENT } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, resource, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal } from '@angular/core';
 import { CdkDrag, CdkDragDrop, CdkDropList } from '@angular/cdk/drag-drop';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucideChevronLeft, lucideChevronRight, lucideDownload, lucidePlus, lucideRefreshCw } from '@ng-icons/lucide';
+import { lucideCalendarOff, lucideChevronLeft, lucideChevronRight, lucideDownload, lucidePlus, lucideRefreshCw } from '@ng-icons/lucide';
 import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
@@ -31,6 +31,7 @@ import { ScheduleEntry } from './schedule-entry.model';
 import { ShiftEntryComponent } from './shift-entry.component';
 import { ShiftTemplatesService } from './shift-templates.service';
 import { AlertService } from '../../core/alerts/alert.service';
+import { AbsencesService, EmployeeAbsence } from './absences.service';
 
 interface PlanningDay {
   date: string;
@@ -62,7 +63,7 @@ type PlanningDragData = Employee | ScheduleEntry;
     ShiftEntryComponent,
   ],
   providers: [
-    provideIcons({ lucideChevronLeft, lucideChevronRight, lucideDownload, lucidePlus, lucideRefreshCw }),
+    provideIcons({ lucideCalendarOff, lucideChevronLeft, lucideChevronRight, lucideDownload, lucidePlus, lucideRefreshCw }),
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './planning.component.html',
@@ -73,6 +74,7 @@ export class PlanningComponent {
   private readonly jobRolesService = inject(JobRolesService);
   private readonly workAreasService = inject(WorkAreasService);
   private readonly scheduleEntriesService = inject(ScheduleEntriesService);
+  private readonly absencesService = inject(AbsencesService);
   private readonly shiftTemplatesService = inject(ShiftTemplatesService);
   private readonly dialog = inject(HlmDialogService);
   private readonly alerts = inject(AlertService);
@@ -82,7 +84,16 @@ export class PlanningComponent {
   protected readonly activeInstallationId = this.authService.activeInstallationId;
   protected readonly employeeSearch = signal('');
   private readonly localChanges = signal<ScheduleEntry[] | null>(null);
+  protected readonly absenceChanges = signal<EmployeeAbsence[] | null>(null);
   private readonly movingEntryIds = signal<ReadonlySet<string>>(new Set());
+
+  constructor() {
+    effect(() => {
+      this.activeInstallationId();
+      this.localChanges.set(null);
+      this.absenceChanges.set(null);
+    });
+  }
 
   protected readonly catalogResource = resource({
     params: () => ({ installationId: this.activeInstallationId() }),
@@ -95,6 +106,7 @@ export class PlanningComponent {
           jobRoles: this.jobRolesService.list(),
           workAreas: this.workAreasService.list(),
           shiftTemplates: this.shiftTemplatesService.list(),
+          absenceTypes: this.absencesService.types(),
         }),
       );
     },
@@ -107,6 +119,17 @@ export class PlanningComponent {
     loader: async ({ params }) => {
       if (!params.installationId) return [];
       return firstValueFrom(this.scheduleEntriesService.list());
+    },
+  });
+  protected readonly absencesResource = resource({
+    params: () => ({
+      installationId: this.activeInstallationId(),
+      start: this.weekStartIso(),
+      end: this.days()[6].date,
+    }),
+    loader: async ({ params }) => {
+      if (!params.installationId) return [];
+      return firstValueFrom(this.absencesService.list(params.start, params.end));
     },
   });
 
@@ -181,13 +204,19 @@ export class PlanningComponent {
   }
 
   protected updateDate(date: Date | null | undefined): void {
-    if (date) this.selectedDate.set(localDate(date));
+    if (date) {
+      this.localChanges.set(null);
+      this.absenceChanges.set(null);
+      this.selectedDate.set(localDate(date));
+    }
   }
 
   protected reload(): void {
     this.localChanges.set(null);
+    this.absenceChanges.set(null);
     void this.catalogResource.reload();
     void this.entriesResource.reload();
+    void this.absencesResource.reload();
   }
 
   protected entriesFor(employeeId: string, date: string): ScheduleEntry[] {
@@ -222,6 +251,19 @@ export class PlanningComponent {
 
   protected openEdit(entry: ScheduleEntry): void {
     this.openDialog(entry.employee, entry.date, entry);
+  }
+
+  protected absencesFor(employeeId: string, date: string): EmployeeAbsence[] {
+    return (this.absenceChanges() ?? this.absencesResource.value() ?? [])
+      .filter((absence) => absence.employee === employeeId && absence.start_date <= date && absence.end_date >= date);
+  }
+
+  protected absenceName(code: string): string {
+    return this.catalog()?.absenceTypes.find((type) => type.code === code)?.name ?? code;
+  }
+
+  protected openAbsence(absence: EmployeeAbsence, date: string): void {
+    this.openDialog(absence.employee, date, undefined, absence);
   }
 
   protected openMove(entry: ScheduleEntry): void {
@@ -269,7 +311,11 @@ export class PlanningComponent {
   }
 
   protected exportCsv(): void {
-    const csv = buildScheduleEntriesCsv(this.entries(), this.employeeNames(), this.roleNames());
+    const csv = buildScheduleEntriesCsv(this.entries(), this.employeeNames(), this.roleNames(),
+      (this.absenceChanges() ?? this.absencesResource.value() ?? []).flatMap((absence) =>
+        this.days().filter((day) => absence.start_date <= day.date && absence.end_date >= day.date)
+          .map((day) => ({ employee: absence.employee, date: day.date, type: this.absenceName(absence.absence_type), notes: absence.notes ?? '' })),
+      ));
     const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = this.document.createElement('a');
@@ -279,19 +325,29 @@ export class PlanningComponent {
     URL.revokeObjectURL(url);
   }
 
-  private openDialog(employeeId: string, date: string, entry?: ScheduleEntry): void {
+  private openDialog(employeeId: string, date: string, entry?: ScheduleEntry, absence?: EmployeeAbsence): void {
     const catalog = this.catalog();
     if (!catalog) return;
     this.dialog.open(ScheduleEntryDialogComponent, {
-      contentClass: 'sm:max-w-xl',
+      contentClass: 'flex h-[min(700px,calc(100dvh-2rem))] w-[calc(100vw-2rem)] flex-col overflow-hidden sm:max-w-xl',
       context: {
         entry,
+        absence,
         employeeId,
         date: date.slice(0, 10),
         employees: catalog.employees,
         jobRoles: catalog.jobRoles,
         workAreas: catalog.workAreas,
         shiftTemplates: catalog.shiftTemplates,
+        absenceTypes: catalog.absenceTypes,
+        onAbsenceSaved: (saved: EmployeeAbsence) => {
+          const items = this.absenceChanges() ?? this.absencesResource.value() ?? [];
+          this.absenceChanges.set([...items.filter((item) => item.id !== saved.id), saved]);
+        },
+        onAbsenceDeleted: (id: string) => {
+          const items = this.absenceChanges() ?? this.absencesResource.value() ?? [];
+          this.absenceChanges.set(items.filter((item) => item.id !== id));
+        },
         onSaved: (saved: ScheduleEntry) => this.upsertEntry(saved),
         onDeleted: (id: string) => this.removeEntry(id),
       },
@@ -360,6 +416,7 @@ export class PlanningComponent {
     date.setDate(date.getDate() + days);
     this.selectedDate.set(localDate(date));
     this.localChanges.set(null);
+    this.absenceChanges.set(null);
   }
 
   private cellKey(employee: string, date: string): string {

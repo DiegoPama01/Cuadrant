@@ -188,6 +188,32 @@ class EmploymentContract(models.Model):
         ]
 
 
+class AbsenceType(models.Model):
+    code = models.SlugField(primary_key=True, max_length=50)
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        ordering = ["name"]
+
+
+class EmployeeAbsence(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="absences")
+    absence_type = models.ForeignKey(AbsenceType, on_delete=models.PROTECT, related_name="absences")
+    start_date = models.DateField()
+    end_date = models.DateField()
+    notes = models.TextField(blank=True, null=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["start_date", "employee__first_name"]
+        constraints = [
+            models.CheckConstraint(condition=Q(end_date__gte=F("start_date")), name="absence_end_not_before_start"),
+        ]
+
+
 class ScheduleEntry(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     employee = models.ForeignKey(

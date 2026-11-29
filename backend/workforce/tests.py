@@ -62,6 +62,51 @@ class ScheduleDomainTests(APITestCase):
         payload.update(overrides)
         return payload
 
+    def test_absence_create_list_update_delete_and_date_range(self):
+        url = f"/api/companies/{self.company.id}/installations/{self.installation.id}/absences/"
+        payload = {"employee": str(self.employee.id), "absence_type": "vacation",
+                   "start_date": "2026-10-12", "end_date": "2026-10-14", "notes": "Holiday"}
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["created_by"], self.user.pk)
+        self.assertEqual(len(self.client.get(url, {"start": "2026-10-14", "end": "2026-10-20"}).data), 1)
+        self.assertEqual(len(self.client.get(url, {"start": "2026-10-15", "end": "2026-10-20"}).data), 0)
+        detail = url + str(response.data["id"]) + "/"
+        self.assertEqual(self.client.patch(detail, {"notes": "Updated"}, format="json").status_code, 200)
+        self.assertEqual(self.client.delete(detail).status_code, 204)
+
+    def test_absence_conflicts_with_overnight_shift_in_both_directions(self):
+        url = f"/api/companies/{self.company.id}/installations/{self.installation.id}/absences/"
+        schedule_url = f"/api/companies/{self.company.id}/installations/{self.installation.id}/schedule-entries/"
+        absence = {"employee": str(self.employee.id), "absence_type": "day-off",
+                   "start_date": "2026-10-13", "end_date": "2026-10-13"}
+        self.assertEqual(self.client.post(schedule_url, self.schedule_payload(), format="json").status_code, 201)
+        self.assertEqual(self.client.post(url, absence, format="json").status_code, 400)
+        ScheduleEntry.objects.all().delete()
+        self.assertEqual(self.client.post(url, absence, format="json").status_code, 201)
+        self.assertEqual(self.client.post(schedule_url, self.schedule_payload(), format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, absence, format="json").status_code, 400)
+
+    def test_absence_rejects_invalid_range_and_other_installation_employee(self):
+        url = f"/api/companies/{self.company.id}/installations/{self.installation.id}/absences/"
+        payload = {"employee": str(self.employee.id), "absence_type": "owed-day",
+                   "start_date": "2026-10-14", "end_date": "2026-10-13"}
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+        other = Employee.objects.create(installation=self.other_installation, first_name="Other")
+        payload.update(employee=str(other.id), end_date="2026-10-14")
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+
+    def test_absence_uses_installation_timezone_for_night_shift(self):
+        self.installation.timezone = "Europe/Madrid"
+        self.installation.save()
+        url = f"/api/companies/{self.company.id}/installations/{self.installation.id}/absences/"
+        schedule_url = f"/api/companies/{self.company.id}/installations/{self.installation.id}/schedule-entries/"
+        shift = self.schedule_payload(starts_at="2026-10-12T20:00:00Z", ends_at="2026-10-12T23:00:00Z")
+        self.assertEqual(self.client.post(schedule_url, shift, format="json").status_code, 201)
+        absence = {"employee": str(self.employee.id), "absence_type": "vacation",
+                   "start_date": "2026-10-13", "end_date": "2026-10-13"}
+        self.assertEqual(self.client.post(url, absence, format="json").status_code, 400)
+
     def test_catalog_resources_do_not_expose_code(self):
         resources = (
             (

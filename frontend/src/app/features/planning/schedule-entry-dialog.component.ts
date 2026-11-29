@@ -9,6 +9,7 @@ import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInputImports } from '@spartan-ng/helm/input';
 import { HlmSelectImports } from '@spartan-ng/helm/select';
 import { HlmTextareaImports } from '@spartan-ng/helm/textarea';
+import { HlmTabsImports } from '@spartan-ng/helm/tabs';
 import { firstValueFrom } from 'rxjs';
 import { Employee } from '../employees/employees.model';
 import { JobRole } from '../job-roles/job-roles.model';
@@ -16,9 +17,14 @@ import { WorkArea } from '../zones/zones.model';
 import { localScheduleDatetimes, timeFromDateTime } from './schedule-entry-time';
 import { ScheduleEntriesService } from './schedule-entries.service';
 import { ScheduleEntry, ScheduleEntryUpsertPayload, ShiftTemplate } from './schedule-entry.model';
+import { AbsencesService, AbsenceType, EmployeeAbsence } from './absences.service';
 
 export interface ScheduleEntryDialogContext {
   entry?: ScheduleEntry;
+  absence?: EmployeeAbsence;
+  absenceTypes: AbsenceType[];
+  onAbsenceSaved: (absence: EmployeeAbsence) => void;
+  onAbsenceDeleted: (id: string) => void;
   employeeId: string;
   date: string;
   employees: Employee[];
@@ -31,7 +37,8 @@ export interface ScheduleEntryDialogContext {
 
 @Component({
   selector: 'app-schedule-entry-dialog',
-  imports: [NgTemplateOutlet, ReactiveFormsModule, HlmButtonImports, HlmComboboxImports, HlmDialogImports, HlmFieldImports, HlmInputImports, HlmSelectImports, HlmTextareaImports],
+  host: { class: 'flex min-h-0 flex-1 flex-col' },
+  imports: [NgTemplateOutlet, ReactiveFormsModule, HlmButtonImports, HlmComboboxImports, HlmDialogImports, HlmFieldImports, HlmInputImports, HlmSelectImports, HlmTextareaImports, HlmTabsImports],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './schedule-entry-dialog.component.html',
 })
@@ -39,7 +46,12 @@ export class ScheduleEntryDialogComponent {
   protected readonly context = injectBrnDialogContext<ScheduleEntryDialogContext>();
   private readonly dialogRef = inject(BrnDialogRef);
   private readonly scheduleEntries = inject(ScheduleEntriesService);
+  private readonly absences = inject(AbsencesService);
   protected readonly entry = this.context.entry;
+  protected readonly absence = this.context.absence;
+  protected readonly mode = signal<'work' | 'absence'>(this.absence ? 'absence' : 'work');
+  protected readonly absenceTypeLabel = (code: string | null): string =>
+    this.context.absenceTypes.find((type) => type.code === code)?.name ?? '';
   protected readonly employees = this.context.employees.filter((employee) => employee.active);
   protected readonly workAreas = this.context.workAreas.filter(
     (workArea) => workArea.active || workArea.id === this.entry?.work_area,
@@ -77,7 +89,8 @@ export class ScheduleEntryDialogComponent {
       nonNullable: true,
       validators: Validators.required,
     }),
-    notes: new FormControl(this.entry?.notes ?? '', { nonNullable: true }),
+    notes: new FormControl(this.entry?.notes ?? this.absence?.notes ?? '', { nonNullable: true }),
+    absenceType: new FormControl(this.absence?.absence_type ?? '', { nonNullable: true }),
   });
 
   constructor() {
@@ -88,6 +101,10 @@ export class ScheduleEntryDialogComponent {
         this.form.controls.jobRole.setValue(roles[0]?.id ?? '');
       }
     });
+  }
+
+  protected setMode(value: unknown): void {
+    if (value === 'work' || value === 'absence') this.mode.set(value);
   }
 
   protected showTimeSuggestions(control: 'startsAt' | 'endsAt'): void {
@@ -121,7 +138,34 @@ export class ScheduleEntryDialogComponent {
   }
 
   protected async save(): Promise<void> {
-    if (this.form.invalid || this.saving.value) {
+    if (this.saving.value) return;
+    if (this.mode() === 'absence') {
+      const value = this.form.getRawValue();
+      if (!value.employee || !value.absenceType) {
+        this.errorMessage.setValue('Choose an employee and an absence type.');
+        return;
+      }
+      this.errorMessage.setValue(null);
+      this.saving.setValue(true);
+      const payload = {
+        employee: value.employee,
+        absence_type: value.absenceType,
+        start_date: this.absence?.start_date ?? this.context.date,
+        end_date: this.absence?.end_date ?? this.context.date,
+        notes: value.notes.trim(),
+      };
+      try {
+        const saved = await firstValueFrom(this.absence ? this.absences.update(this.absence.id, payload) : this.absences.create(payload));
+        this.context.onAbsenceSaved(saved);
+        this.dialogRef.close();
+      } catch (error: unknown) {
+        this.errorMessage.setValue(apiErrorMessage(error));
+      } finally {
+        this.saving.setValue(false);
+      }
+      return;
+    }
+    if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
     }
@@ -156,6 +200,21 @@ export class ScheduleEntryDialogComponent {
   }
 
   protected async delete(): Promise<void> {
+    if (this.absence) {
+      if (this.deleting.value) return;
+      this.deleting.setValue(true);
+      this.errorMessage.setValue(null);
+      try {
+        await firstValueFrom(this.absences.delete(this.absence.id));
+        this.context.onAbsenceDeleted(this.absence.id);
+        this.dialogRef.close();
+      } catch (error: unknown) {
+        this.errorMessage.setValue(apiErrorMessage(error));
+      } finally {
+        this.deleting.setValue(false);
+      }
+      return;
+    }
     if (!this.entry || this.deleting.value) return;
     this.errorMessage.setValue(null);
     this.deleting.setValue(true);

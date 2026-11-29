@@ -1,10 +1,13 @@
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, serializers, viewsets
 
 from organizations.models import Company, Installation
 from .models import (
+    AbsenceType,
     Employee,
+    EmployeeAbsence,
     EmploymentContract,
     JobRole,
     ScheduleEntry,
@@ -13,6 +16,8 @@ from .models import (
     WorkArea,
 )
 from .serializers import (
+    AbsenceTypeSerializer,
+    EmployeeAbsenceSerializer,
     EmployeeSerializer,
     EmploymentContractSerializer,
     JobRoleSerializer,
@@ -94,7 +99,58 @@ class EmploymentContractViewSet(InstallationScopedViewSet):
         serializer.save()
 
 
-class ScheduleEntryViewSet(InstallationScopedViewSet):
+class EmployeeLockedWritesMixin:
+    """Serialize schedule and absence writes for each affected employee."""
+    def _lock_employees(self, request, instance=None):
+        ids = [request.data.get("employee")]
+        if instance:
+            ids.append(instance.employee_id)
+        ids = [value for value in ids if value]
+        try:
+            list(Employee.objects.filter(installation=self.get_installation(), pk__in=ids).order_by("pk").select_for_update())
+        except (ValueError, DjangoValidationError):
+            pass  # The serializer reports invalid employee IDs.
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        self._lock_employees(request)
+        return super().create(request, *args, **kwargs)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        instance = get_object_or_404(self.get_queryset().select_for_update(of=("self",)), pk=kwargs["pk"])
+        self.check_object_permissions(request, instance)
+        self._lock_employees(request, instance)
+        return super().update(request, *args, **kwargs)
+
+
+class AbsenceTypeViewSet(InstallationScopedViewSet):
+    serializer_class = AbsenceTypeSerializer
+    http_method_names = ["get", "head", "options"]
+
+    def get_queryset(self):
+        self.get_installation()
+        return AbsenceType.objects.all()
+
+
+class EmployeeAbsenceViewSet(EmployeeLockedWritesMixin, InstallationScopedViewSet):
+    serializer_class = EmployeeAbsenceSerializer
+
+    def get_queryset(self):
+        queryset = EmployeeAbsence.objects.filter(employee__installation=self.get_installation()).select_related("employee", "absence_type")
+        start = self.request.query_params.get("start")
+        end = self.request.query_params.get("end")
+        if start:
+            queryset = queryset.filter(end_date__gte=serializers.DateField().run_validation(start))
+        if end:
+            queryset = queryset.filter(start_date__lte=serializers.DateField().run_validation(end))
+        return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+
+class ScheduleEntryViewSet(EmployeeLockedWritesMixin, InstallationScopedViewSet):
     serializer_class = ScheduleEntrySerializer
 
     def get_queryset(self):

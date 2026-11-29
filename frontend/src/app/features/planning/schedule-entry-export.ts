@@ -5,6 +5,7 @@ export function buildScheduleEntriesCsv(
   entries: readonly ScheduleEntry[],
   employeeNames: ReadonlyMap<string, string>,
   roleNames: ReadonlyMap<string, string>,
+  absences: readonly { employee: string; date: string; type: string; notes: string }[] = [],
 ): string {
   const rows = [...entries]
     .sort((left, right) =>
@@ -21,7 +22,10 @@ export function buildScheduleEntriesCsv(
       entry.notes ?? '',
     ]);
 
-  return [['Employee', 'Date', 'Start', 'End', 'Job role', 'Notes'], ...rows]
+  const absenceRows = absences.map((absence) => [
+    employeeNames.get(absence.employee) ?? absence.employee, absence.date, '', '', absence.type, absence.notes,
+  ]);
+  return [['Employee', 'Date', 'Start', 'End', 'Job role', 'Notes'], ...rows, ...absenceRows]
     .map((row) => row.map(escapeCsvValue).join(','))
     .join('\r\n');
 }

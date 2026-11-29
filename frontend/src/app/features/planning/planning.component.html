@@ -16,7 +16,7 @@
     </div>
     <div class="flex flex-wrap items-center justify-end gap-2">
       <input hlmInput class="min-w-48 flex-1 sm:max-w-64" type="search" placeholder="Search employees…" aria-label="Search employees" [value]="employeeSearch()" (input)="updateEmployeeSearch($event)" />
-      <button hlmBtn variant="outline" [disabled]="entries().length === 0" (click)="exportCsv()"><ng-icon name="lucideDownload" />Export CSV</button>
+      <button hlmBtn variant="outline" [disabled]="entries().length === 0 && (absenceChanges() ?? absencesResource.value() ?? []).length === 0" (click)="exportCsv()"><ng-icon name="lucideDownload" />Export CSV</button>
       <button hlmBtn variant="outline" size="icon" aria-label="Refresh schedule" (click)="reload()"><ng-icon name="lucideRefreshCw" /></button>
     </div>
   </div>
@@ -27,13 +27,13 @@
         <p class="text-muted-foreground">Select an installation to view its schedule.</p>
       </div>
     </hlm-card>
-  } @else if (catalogResource.isLoading() || entriesResource.isLoading()) {
+  } @else if (catalogResource.isLoading() || entriesResource.isLoading() || absencesResource.isLoading()) {
     <hlm-card>
       <div hlmCardContent class="flex min-h-48 items-center justify-center p-10 text-center" role="status" aria-live="polite">
         Loading schedule…
       </div>
     </hlm-card>
-  } @else if (catalogResource.error() || entriesResource.error()) {
+  } @else if (catalogResource.error() || entriesResource.error() || absencesResource.error()) {
     <hlm-card>
       <div hlmCardContent class="flex min-h-48 flex-col items-center justify-center gap-3 p-10 text-center" role="alert">
         <p>Could not load the schedule.</p>
@@ -76,7 +76,7 @@
                     [cdkDropListConnectedTo]="dropListIds()"
                     [cdkDropListSortingDisabled]="true"
                     class="group flex min-h-[68px] flex-col gap-1 rounded-md p-1"
-                    [class.justify-center]="entriesFor(employee.id, day.date).length === 0"
+                    [class.justify-center]="entriesFor(employee.id, day.date).length === 0 && absencesFor(employee.id, day.date).length === 0"
                     [attr.aria-label]="'Schedule entries for ' + employee.first_name + ' ' + employee.last_name + ' on ' + day.date"
                     [cdkDropListData]="cell(employee.id, day.date)"
                     (cdkDropListDropped)="handleDrop($event)"
@@ -92,7 +92,16 @@
                         (move)="openMove($event)"
                       />
                     }
-                    @if (entriesFor(employee.id, day.date).length === 0) {
+                    @for (absence of absencesFor(employee.id, day.date); track absence.id) {
+                      <button hlmBtn variant="outline" type="button" class="border-current/30 bg-muted/50 hover:border-current/50 hover:bg-muted flex min-h-[68px] w-full min-w-0 flex-col items-start justify-start gap-0.5 rounded-md px-2 py-1 text-left text-sm text-foreground" (click)="openAbsence(absence, day.date)" [attr.aria-label]="'Edit ' + absenceName(absence.absence_type) + ' for ' + employee.first_name + ' on ' + day.date">
+                        <span class="flex w-full min-w-0 items-center gap-1.5">
+                          <ng-icon name="lucideCalendarOff" class="size-3.5 shrink-0" aria-hidden="true" />
+                          <span class="truncate font-semibold">{{ absenceName(absence.absence_type) }}</span>
+                        </span>
+                        <span class="block w-full truncate text-xs text-muted-foreground">{{ absence.notes || 'All day' }}</span>
+                      </button>
+                    }
+                    @if (entriesFor(employee.id, day.date).length === 0 && absencesFor(employee.id, day.date).length === 0) {
                       <button hlmBtn type="button" variant="ghost" size="icon" class="self-center opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100" [attr.aria-label]="'Add schedule entry for ' + employee.first_name + ' ' + employee.last_name + ' on ' + day.date" (click)="openCreate(employee.id, day.date)">
                         <ng-icon name="lucidePlus" />
                       </button>

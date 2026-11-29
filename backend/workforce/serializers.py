@@ -1,4 +1,5 @@
 from zoneinfo import ZoneInfo
+from datetime import datetime, time, timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -6,7 +7,9 @@ from rest_framework import serializers
 
 from organizations.models import CompanyMembership, Installation
 from .models import (
+    AbsenceType,
     Employee,
+    EmployeeAbsence,
     EmployeeJobRole,
     EmploymentContract,
     JobRole,
@@ -19,6 +22,12 @@ from .models import (
 
 def _same_installation(*objects):
     return len({item.installation_id for item in objects if item is not None}) <= 1
+
+
+def absence_bounds(employee, start_date, end_date):
+    zone = ZoneInfo(employee.installation.timezone or employee.installation.company.timezone)
+    return (datetime.combine(start_date, time.min, tzinfo=zone),
+            datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=zone))
 
 
 class InstallationScopedModelSerializer(serializers.ModelSerializer):
@@ -235,6 +244,44 @@ class ScheduleEntrySerializer(InstallationScopedModelSerializer):
             overlaps = overlaps.exclude(pk=self.instance.pk)
         if overlaps.exists():
             raise serializers.ValidationError({"non_field_errors": "The employee already has an overlapping schedule entry."})
+        zone = ZoneInfo(timezone_name)
+        first_date = timezone.localtime(starts_at, zone).date()
+        last_date = timezone.localtime(ends_at - timedelta(microseconds=1), zone).date()
+        if EmployeeAbsence.objects.filter(employee=employee, start_date__lte=last_date, end_date__gte=first_date).exists():
+            raise serializers.ValidationError({"non_field_errors": "The employee has an absence during this shift."})
+        return attrs
+
+
+class AbsenceTypeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AbsenceType
+        fields = ("code", "name")
+
+
+class EmployeeAbsenceSerializer(InstallationScopedModelSerializer):
+    employee = serializers.PrimaryKeyRelatedField(queryset=Employee.objects.none())
+    absence_type = serializers.PrimaryKeyRelatedField(queryset=AbsenceType.objects.all())
+    employee_fields = ("employee",)
+
+    class Meta:
+        model = EmployeeAbsence
+        fields = ("id", "employee", "absence_type", "start_date", "end_date", "notes", "created_by", "created_at", "updated_at")
+        read_only_fields = ("id", "created_by", "created_at", "updated_at")
+
+    def validate(self, attrs):
+        employee = attrs.get("employee", getattr(self.instance, "employee", None))
+        start = attrs.get("start_date", getattr(self.instance, "start_date", None))
+        end = attrs.get("end_date", getattr(self.instance, "end_date", None))
+        if end < start:
+            raise serializers.ValidationError({"end_date": "End date cannot be before start date."})
+        overlaps = EmployeeAbsence.objects.filter(employee=employee, start_date__lte=end, end_date__gte=start)
+        if self.instance:
+            overlaps = overlaps.exclude(pk=self.instance.pk)
+        if overlaps.exists():
+            raise serializers.ValidationError({"non_field_errors": "The employee already has an absence during these dates."})
+        start_at, end_at = absence_bounds(employee, start, end)
+        if ScheduleEntry.objects.filter(employee=employee, starts_at__lt=end_at, ends_at__gt=start_at).exists():
+            raise serializers.ValidationError({"non_field_errors": "The employee has a shift during these dates."})
         return attrs
 
 

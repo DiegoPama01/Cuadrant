@@ -1,6 +1,8 @@
 from django.urls import path
 
 from .views import (
+    AbsenceTypeViewSet,
+    EmployeeAbsenceViewSet,
     EmployeeViewSet,
     EmploymentContractViewSet,
     JobRoleViewSet,
@@ -25,10 +27,15 @@ employee_list, employee_detail = resource_views(EmployeeViewSet)
 employment_contract_list, employment_contract_detail = resource_views(EmploymentContractViewSet)
 schedule_entry_list, schedule_entry_detail = resource_views(ScheduleEntryViewSet)
 staffing_requirement_list, staffing_requirement_detail = resource_views(StaffingRequirementViewSet)
+absence_type_list = AbsenceTypeViewSet.as_view({"get": "list"})
+absence_list, absence_detail = resource_views(EmployeeAbsenceViewSet)
 
 PREFIX = "companies/<uuid:company_id>/installations/<uuid:installation_id>/"
 
 urlpatterns = [
+    path(PREFIX + "absence-types/", absence_type_list, name="absence-type-list"),
+    path(PREFIX + "absences/", absence_list, name="absence-list"),
+    path(PREFIX + "absences/<uuid:pk>/", absence_detail, name="absence-detail"),
     path(PREFIX + "job-roles/", job_role_list, name="job-role-list"),
     path(PREFIX + "job-roles/<uuid:pk>/", job_role_detail, name="job-role-detail"),
     path(PREFIX + "work-areas/", work_area_list, name="work-area-list"),
