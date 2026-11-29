@@ -24,6 +24,7 @@ import { WorkArea } from '../zones/zones.model';
 import { WorkAreasService } from '../zones/zones.service';
 import { localDate, localScheduleDatetimes, timeInZone, zonedDateTime } from './schedule-entry-time';
 import { DayTimelineChange, DayTimelineComponent } from './day-timeline.component';
+import { MonthCalendarComponent } from './month-calendar.component';
 import {
   MoveScheduleEntryDialogComponent,
   MoveScheduleEntryDialogContext,
@@ -66,6 +67,7 @@ type PlanningDragData = Employee | ScheduleEntry;
     CdkDropList,
     ShiftEntryComponent,
     DayTimelineComponent,
+    MonthCalendarComponent,
   ],
   providers: [
     provideIcons({ lucideCalendarOff, lucideChevronLeft, lucideChevronRight, lucideDownload, lucidePlus, lucideRefreshCw }),
@@ -88,7 +90,7 @@ export class PlanningComponent {
   private readonly document = inject(DOCUMENT);
 
   protected readonly selectedDate = signal(localDate(new Date()));
-  protected readonly view = signal<'day' | 'week'>('week');
+  protected readonly view = signal<'day' | 'week' | 'month'>('week');
   protected readonly activeInstallationId = this.authService.activeInstallationId;
   protected readonly employeeSearch = signal('');
   private readonly localChanges = signal<ScheduleEntry[] | null>(null);
@@ -145,6 +147,7 @@ export class PlanningComponent {
 
   protected readonly weekStart = computed(() => this.startOfWeek(new Date(`${this.selectedDate()}T12:00:00`)));
   protected readonly selectedDay = computed(() => new Date(`${this.selectedDate()}T12:00:00`));
+  protected readonly monthLabel = computed(() => this.selectedDay().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }));
   protected readonly weekStartIso = computed(() => localDate(this.weekStart()));
   protected readonly weekRangeLabel = computed(() => {
     const start = this.weekStart();
@@ -223,7 +226,12 @@ export class PlanningComponent {
   }
 
   protected setView(value: unknown): void {
-    if (value === 'day' || value === 'week') this.view.set(value);
+    if (value === 'day' || value === 'week' || value === 'month') this.view.set(value);
+  }
+
+  protected openMonthDay(date: string): void {
+    this.updateDate(new Date(`${date}T12:00:00`));
+    this.view.set('day');
   }
 
   protected createDayShift(change: DayTimelineChange): void {
@@ -473,7 +481,15 @@ export class PlanningComponent {
 
   private movePeriod(direction: number): void {
     const date = new Date(`${this.selectedDate()}T12:00:00`);
-    date.setDate(date.getDate() + direction * (this.view() === 'day' ? 1 : 7));
+    if (this.view() === 'month') {
+      const day = date.getDate();
+      date.setDate(1);
+      date.setMonth(date.getMonth() + direction);
+      const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+      date.setDate(Math.min(day, lastDay));
+    } else {
+      date.setDate(date.getDate() + direction * (this.view() === 'day' ? 1 : 7));
+    }
     const weekChanged = localDate(this.startOfWeek(date)) !== this.weekStartIso();
     this.selectedDate.set(localDate(date));
     if (weekChanged) {

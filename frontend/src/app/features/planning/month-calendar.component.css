@@ -1,0 +1,140 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.calendar-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.calendar {
+  width: 100%;
+  min-width: 49rem;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+th {
+  padding: 0.5rem;
+  background: var(--muted);
+  text-align: left;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+td {
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+
+td + td, th + th {
+  border-left: 1px solid var(--border);
+}
+
+.day {
+  display: flex;
+  min-height: 7.5rem;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+.day-header, .shift, .count {
+  display: flex;
+  align-items: center;
+}
+
+.day-header {
+  justify-content: space-between;
+}
+
+.day-number {
+  display: grid;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  place-items: center;
+  border-radius: 0.375rem;
+  font-weight: 600;
+}
+
+.day-number[aria-current='date'] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.count, .empty, .outside-month {
+  color: var(--muted-foreground);
+}
+
+.outside-month {
+  background: var(--muted);
+}
+
+.count {
+  gap: 0.25rem;
+}
+
+.count, .shift-time, .day-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.shift {
+  width: 100%;
+  min-height: 1.5rem;
+  gap: 0.25rem;
+  padding-inline: 0.375rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--muted);
+  text-align: left;
+}
+
+.shift-dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--foreground);
+}
+
+.shift-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shift-time {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.more {
+  align-self: flex-start;
+  min-height: 1.5rem;
+  padding-inline: 0.375rem;
+  border-radius: 0.375rem;
+  font-weight: 500;
+}
+
+.empty {
+  padding: 0.125rem 0.25rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+.shift:hover, .more:hover, button.day-number:not([aria-current]):hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+button:focus-visible, .calendar-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

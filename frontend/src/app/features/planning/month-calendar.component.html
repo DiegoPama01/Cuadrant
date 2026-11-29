@@ -1,0 +1,69 @@
+<div class="calendar-scroll" tabindex="0" role="region" [attr.aria-label]="monthName() + ' schedule'">
+  <table class="calendar">
+    <caption class="sr-only">{{ monthName() }} schedule</caption>
+    <thead>
+      <tr>
+        @for (weekday of weekdays; track weekday) {
+          <th scope="col" [attr.aria-label]="weekday">{{ weekday.slice(0, 3) }}</th>
+        }
+      </tr>
+    </thead>
+    <tbody>
+      @for (week of weeks(); track week[0].date) {
+        <tr>
+          @for (day of week; track day.date) {
+            <td [class.outside-month]="!day.inMonth">
+              <div class="day">
+                <div class="day-header">
+                  @if (day.inMonth) {
+                    <button
+                      type="button"
+                      class="day-number"
+                      [attr.aria-current]="day.date === today() ? 'date' : null"
+                      [attr.aria-label]="'Open ' + day.label"
+                      (click)="openDay.emit(day.date)"
+                    >{{ day.number }}</button>
+                    @if (day.employeesScheduled) {
+                      <span class="count">
+                        <ng-icon name="lucideUsers" aria-hidden="true" />
+                        <span>{{ day.employeesScheduled }}</span>
+                        <span class="sr-only">{{ day.employeesScheduled === 1 ? 'employee' : 'employees' }} scheduled</span>
+                      </span>
+                    }
+                  } @else {
+                    <time class="day-number" [attr.datetime]="day.date">{{ day.number }}</time>
+                  }
+                </div>
+                @if (day.inMonth) {
+                  @for (shift of day.shifts; track shift.entry.id) {
+                    <button
+                      type="button"
+                      class="shift"
+                      [attr.aria-label]="'Edit shift for ' + shift.name + ', ' + day.label + ', ' + shift.time"
+                      [title]="shift.name + ' · ' + shift.time"
+                      (click)="editShift.emit(shift.entry)"
+                    >
+                      <span class="shift-dot" [style.background-color]="shift.color" aria-hidden="true"></span>
+                      <span class="shift-name">{{ shift.shortName }}</span>
+                      <span class="shift-time">{{ shift.shortTime }}</span>
+                    </button>
+                  } @empty {
+                    <span class="empty">No shifts</span>
+                  }
+                  @if (day.remainingShifts) {
+                    <button
+                      type="button"
+                      class="more"
+                      [attr.aria-label]="'Open ' + day.remainingShifts + ' more shifts for ' + day.label"
+                      (click)="openDay.emit(day.date)"
+                    >+{{ day.remainingShifts }} more</button>
+                  }
+                }
+              </div>
+            </td>
+          }
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
